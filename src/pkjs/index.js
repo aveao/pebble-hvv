@@ -571,9 +571,8 @@ function fetchCourse(station, index, line, reqId) {
     }
     var result = course.buildStops(resp, trip.station.id, trip.plannedSecs);
     if (!result) {
-      // GTI errors come back as a returnCode + errorText (BYO), or as an
-      // empty course (proxy)
-      sendCourseError((resp && resp.errorText) || 'Route unavailable', reqId);
+      // The proxy turns GTI errors into an empty course
+      sendCourseError('Route unavailable', reqId);
       return;
     }
     sendCourse(course.windowStops(result, course.MAX_COURSE_STOPS), reqId);

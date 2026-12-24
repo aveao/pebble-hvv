@@ -42,6 +42,21 @@ function getMode() {
   return pickAdapter();
 }
 
+// What to show for an error GTI reports in the response body, or null if there
+// is none. Unknown stops come as a *_NOT_FOUND code or as ERROR_TEXT with a
+// German explanation.
+function gtiErrorMessage(json) {
+  var code = json && json.returnCode;
+  if (typeof code !== 'string' || code === 'OK') return null;
+  var text = typeof json.errorText === 'string' ? json.errorText : '';
+  if (/_NOT_FOUND$/.test(code) || /haltestelle.*(unbekannt|nicht gefunden)/i.test(text)) {
+    return 'Stop not found';
+  }
+  if (code === 'ERROR_COMM') return 'HVV unavailable';
+  if (code === 'ERROR_ROUTE') return 'Route unavailable';
+  return text || 'HVV error';
+}
+
 // ---- adapters ----
 
 // POSTs bodyStr and maps the response to callback(json, null) or
@@ -78,6 +93,8 @@ function postJson(label, url, headers, bodyStr, cb) {
       try { json = JSON.parse(req.responseText); }
       catch (e) { return callback(null, 'Parse error: ' + e.message); }
       if (!json || typeof json !== 'object') return callback(null, 'Parse error');
+      var gtiError = gtiErrorMessage(json);
+      if (gtiError) return callback(null, gtiError);
       callback(json, null);
     } else if (!req.status) {
       fail('Connection error');
@@ -86,7 +103,10 @@ function postJson(label, url, headers, bodyStr, cb) {
     } else if (req.status === 502) {
       callback(null, 'HVV unavailable');
     } else if (req.status === 401 || req.status === 400) {
-      callback(null, 'Service config error');
+      // GTI itself (BYO) answers 400 for e.g. unknown stops
+      var reason = null;
+      try { reason = gtiErrorMessage(JSON.parse(req.responseText)); } catch (e) {}
+      callback(null, req.status === 400 && reason || 'Service config error');
     } else {
       callback(null, 'API error ' + req.status);
     }
