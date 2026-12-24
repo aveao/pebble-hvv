@@ -164,6 +164,12 @@ function getLocation(callback) {
   }
 }
 
+// 4 decimals is about 10 m: enough to find stops, without sending the exact
+// position anywhere
+function roundCoordinate(degrees) {
+  return Math.round(degrees * 10000) / 10000;
+}
+
 function getFavorites() {
   var favs = [];
   for (var i = 1; i <= 5; i++) {
@@ -313,7 +319,7 @@ function fetchStations() {
       theName: {
         name: 'Haltestelle',
         type: 'STATION',
-        coordinate: { x: lon, y: lat },
+        coordinate: { x: roundCoordinate(lon), y: roundCoordinate(lat) },
       },
       coordinateType: 'EPSG_4326',
       maxList: MAX_NEARBY,
