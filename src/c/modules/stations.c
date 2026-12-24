@@ -119,3 +119,12 @@ void stations_save_favorites(void) {
     if (fav) persist_write_string(PERSIST_KEY_FAV_FIRST + i, fav->name);
   }
 }
+
+void stations_remove_favorites(void) {
+  int kept = 0;
+  for (int i = 0; i < s_station_count; i++) {
+    if (s_stations[i].type != STATION_FAVORITE) s_stations[kept++] = s_stations[i];
+  }
+  s_station_count = kept;
+  stations_save_favorites();
+}

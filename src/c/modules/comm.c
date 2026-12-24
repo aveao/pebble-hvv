@@ -187,6 +187,11 @@ static void prv_inbox_received_handler(DictionaryIterator *iter, void *context) 
   Tuple *stations_error_tuple = dict_find(iter, MESSAGE_KEY_STATIONS_ERROR);
   if (stations_error_tuple) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "Stations error: %s", stations_error_tuple->value->cstring);
+    // Drop favorites cached from before the user removed them all
+    if (stations_get_favorite_count() > 0) {
+      stations_remove_favorites();
+      if (s_stations_changed_callback) s_stations_changed_callback();
+    }
     if (s_stations_error_callback) {
       s_stations_error_callback(stations_error_tuple->value->cstring);
     }
@@ -229,6 +234,9 @@ static void prv_outbox_failed_handler(DictionaryIterator *iter,
   // from JS); let the caller retry instead of waiting for the next refresh
   if (dict_find(iter, MESSAGE_KEY_REQUEST_DEPARTURES) && s_departures_failed_callback) {
     s_departures_failed_callback(reason);
+  }
+  if (dict_find(iter, MESSAGE_KEY_REQUEST_STATIONS) && s_stations_error_callback) {
+    s_stations_error_callback("Can't reach phone");
   }
 #ifdef PBL_TOUCH
   if (dict_find(iter, MESSAGE_KEY_REQUEST_COURSE) && s_course_failed_callback) {
@@ -292,18 +300,19 @@ AppMessageResult comm_request_departures(const char *station_name) {
   return result;
 }
 
-void comm_request_stations(void) {
+AppMessageResult comm_request_stations(void) {
   DictionaryIterator *out;
   AppMessageResult result = app_message_outbox_begin(&out);
   if (result != APP_MSG_OK) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "Outbox begin failed: %d", (int)result);
-    return;
+    return result;
   }
   dict_write_uint8(out, MESSAGE_KEY_REQUEST_STATIONS, 1);
   result = app_message_outbox_send();
   if (result != APP_MSG_OK) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "Outbox send failed: %d", (int)result);
   }
+  return result;
 }
 
 #ifdef PBL_TOUCH

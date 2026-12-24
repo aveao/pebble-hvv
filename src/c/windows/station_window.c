@@ -47,10 +47,15 @@
   #define STN_ROUND_META_Y 36
 #endif
 
+// Say so if the phone hasn't sent a list this long after it was asked. JS may
+// need 12 s for GPS plus 15 s for the request before it reports a failure
+#define NO_REPLY_MS 30000
+
 static Window *s_window;
 static StatusBarLayer *s_status_bar;
 static MenuLayer *s_menu_layer;
 static TextLayer *s_loading_layer;
+static AppTimer *s_no_reply_timer;
 static bool s_received_data;
 static bool s_appeared_before;
 // Last stop lookup error, and the loading text built from it
@@ -274,13 +279,31 @@ static void prv_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell
 #endif
 }
 
+static void prv_no_reply_timeout(void *context) {
+  s_no_reply_timer = NULL;
+  if (!s_received_data) station_window_show_error("No response from phone");
+}
+
+static void prv_start_no_reply_timer(void) {
+  if (s_no_reply_timer) {
+    app_timer_reschedule(s_no_reply_timer, NO_REPLY_MS);
+  } else {
+    s_no_reply_timer = app_timer_register(NO_REPLY_MS, prv_no_reply_timeout, NULL);
+  }
+}
+
+static void prv_request_stations(void) {
+  prv_start_no_reply_timer();
+  if (comm_request_stations() != APP_MSG_OK) station_window_show_error("Can't reach phone");
+}
+
 // Ask JS for the list again once a lookup has come back empty or failed
 static void prv_retry_stations(void) {
   if (!s_received_data || stations_get_count() > 0) return;
   s_received_data = false;
   s_error[0] = '\0';
   text_layer_set_text(s_loading_layer, "Loading stops...");
-  comm_request_stations();
+  prv_request_stations();
 }
 
 static void prv_select_click(MenuLayer *menu_layer, MenuIndex *cell_index, void *context) {
@@ -422,9 +445,15 @@ static void prv_window_load(Window *window) {
   layer_add_child(window_layer, text_layer_get_layer(s_loading_layer));
 
   prv_update_loading_visibility();
+  // JS sends the list on its own at startup
+  prv_start_no_reply_timer();
 }
 
 static void prv_window_unload(Window *window) {
+  if (s_no_reply_timer) {
+    app_timer_cancel(s_no_reply_timer);
+    s_no_reply_timer = NULL;
+  }
   status_bar_layer_destroy(s_status_bar);
   menu_layer_destroy(s_menu_layer);
   s_menu_layer = NULL;
@@ -437,7 +466,7 @@ static void prv_window_appear(Window *window) {
   // startup, so only ask again when coming back to an empty list (e.g. the
   // first fetch failed and nothing was cached)
   if (s_appeared_before && stations_get_count() == 0) {
-    comm_request_stations();
+    prv_request_stations();
   }
   s_appeared_before = true;
 }

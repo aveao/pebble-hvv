@@ -37,6 +37,8 @@ void stations_update(int index, const char *name, StationType type, uint8_t dist
 // Persist the current favorites to watch storage so they can be shown
 // instantly on the next launch, before the phone responds.
 void stations_save_favorites(void);
+// Remove all favorites, from the list and from watch storage
+void stations_remove_favorites(void);
 
 // Count by type
 int stations_get_nearby_count(void);

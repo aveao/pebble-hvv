@@ -276,7 +276,7 @@ static void prv_window_load(Window *window) {
   scroll_layer_add_child(s_scroll_layer, s_content_layer);
 
   // Loading text centered
-  s_loading_layer = text_layer_create(GRect(0, bounds.size.h / 2 - 10, bounds.size.w, 20));
+  s_loading_layer = text_layer_create(GRect(4, bounds.size.h / 2 - 10, bounds.size.w - 8, 40));
   text_layer_set_text(s_loading_layer, "Loading...");
   text_layer_set_text_alignment(s_loading_layer, GTextAlignmentCenter);
   text_layer_set_background_color(s_loading_layer, GColorClear);

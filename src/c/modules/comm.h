@@ -15,7 +15,7 @@ void comm_init(CommDataCallback data_changed_cb, CommStationsCallback stations_c
 void comm_deinit(void);
 // APP_MSG_OK if the request was queued, otherwise why it wasn't
 AppMessageResult comm_request_departures(const char *station_name);
-void comm_request_stations(void);
+AppMessageResult comm_request_stations(void);
 
 #ifdef PBL_TOUCH
 // Route window callbacks: a route arrived, the route request failed on the
