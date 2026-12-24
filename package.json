@@ -28,6 +28,33 @@
       "configurable",
       "location"
     ],
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "pebble-hvv-api.ave.zone"
+          ]
+        },
+        "reason": "To get stops, departures and routes from HVV",
+        "required": true
+      },
+      {
+        "name": "Location",
+        "reason": "To list the stops closest to you",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "gti.geofox.de"
+          ]
+        },
+        "reason": "To ask HVV directly, if you enter your own GTI login",
+        "required": false
+      }
+    ],
     "messageKeys": [
       "REQUEST_DEPARTURES",
       "DEP_COUNT",

@@ -5,6 +5,8 @@ var clay = new Clay(clayConfig, null, { autoHandleEvents: false });
 var keys = require('message_keys');
 var api = require('./api');
 var course = require('./course');
+var permissions = require('./permissions');
+var openLinksInBrowser = require('./config_links');
 var truncateUtf8 = course.truncateUtf8;
 
 // Transit type enum matching C side
@@ -26,6 +28,7 @@ var MAX_DEPARTURES = parseInt(localStorage.getItem('max_departures'), 10) || 10;
 // 30 departures. Must match MAX_DEPARTURES in data.h.
 var MAX_DEPARTURES_LIMIT_COLOR = 30;
 var MAX_DEPARTURES_LIMIT_BW = 15;
+var COLOR_PLATFORMS = ['basalt', 'chalk', 'emery', 'gabbro'];
 
 // The watch keeps DIRECTION_LEN - 1 bytes of each direction (see data.h)
 var DIRECTION_MAX_BYTES = 31;
@@ -39,12 +42,10 @@ function getPlatform() {
 }
 
 function maxDeparturesLimit() {
-  var platform = getPlatform();
-  if (platform && platform !== 'aplite' && platform !== 'diorite') {
-    return MAX_DEPARTURES_LIMIT_COLOR;
-  }
-  // Unknown platform: fall back to the limit that fits everywhere
-  return MAX_DEPARTURES_LIMIT_BW;
+  // Anything else gets the limit that fits everywhere. That includes flint
+  // (Pebble 2 Duo), which runs the diorite build
+  return COLOR_PLATFORMS.indexOf(getPlatform()) !== -1 ?
+    MAX_DEPARTURES_LIMIT_COLOR : MAX_DEPARTURES_LIMIT_BW;
 }
 
 function getMaxDepartures() {
@@ -84,8 +85,9 @@ var EMULATOR_LAT = 53.55255;
 var EMULATOR_LON = 10.0067347;
 
 function isInHamburg(lat, lon) {
-  // HVV covers Hamburg + surrounding region (roughly Cuxhaven to Lüneburg)
-  return lat >= 53.0 && lat <= 54.0 && lon >= 8.8 && lon <= 10.8;
+  // HVV covers Hamburg + surrounding region: Cuxhaven in the west to the far
+  // side of Lauenburg and Lüneburg districts, Soltau/Uelzen to Neumünster
+  return lat >= 52.9 && lat <= 54.2 && lon >= 8.6 && lon <= 11.3;
 }
 
 function isEmulator() {
@@ -97,12 +99,22 @@ function isEmulator() {
   }
 }
 
+// Calls back with (lat, lon), or (null, null, errorMessage, permission) where
+// permission is set if it failed because the user hasn't allowed it
 function getLocation(callback) {
   var done = false;
-  function finish(lat, lon) {
+  function finish(lat, lon, err) {
     if (done) return;
     done = true;
-    callback(lat, lon);
+    callback(lat, lon, err);
+  }
+  function fail() {
+    if (done) return;
+    done = true;
+    permissions.isBlocked('Location', function(blocked) {
+      if (blocked) callback(null, null, 'Allow location in Pebble app', 'Location');
+      else callback(null, null, 'Location unavailable');
+    });
   }
 
   // Manual timeout in case geolocation never responds
@@ -113,7 +125,7 @@ function getLocation(callback) {
         finish(EMULATOR_LAT, EMULATOR_LON);
       } else {
         console.log('Geolocation timed out');
-        finish(null, null);
+        fail();
       }
     }
   }, 12000);
@@ -130,7 +142,7 @@ function getLocation(callback) {
         finish(EMULATOR_LAT, EMULATOR_LON);
       } else {
         console.log('Outside Hamburg area, no nearby stops');
-        finish(null, null);
+        finish(null, null, 'Outside the HVV area');
       }
     }, function(err) {
       if (isEmulator()) {
@@ -138,7 +150,7 @@ function getLocation(callback) {
         finish(EMULATOR_LAT, EMULATOR_LON);
       } else {
         console.log('Geolocation error: ' + (err && err.message));
-        finish(null, null);
+        fail();
       }
     }, { timeout: 10000 });
   } catch (e) {
@@ -147,7 +159,7 @@ function getLocation(callback) {
       finish(EMULATOR_LAT, EMULATOR_LON);
     } else {
       console.log('Geolocation exception: ' + e.message);
-      finish(null, null);
+      fail();
     }
   }
 }
@@ -279,13 +291,21 @@ function fetchStations() {
     sendStationList([], favorites);
   }
 
+  function isCurrent() { return gen === stationFetchGen; }
+
+  // Favorites (if any) were already sent above; otherwise report the failure
+  // so the watch leaves its loading state. If the user is still being asked
+  // for a permission, look again once they allow it.
+  function fail(err, permission) {
+    if (favorites.length === 0) sendStationsError(err);
+    if (permission) permissions.onceGranted(permission, isCurrent, fetchStations);
+  }
+
   // Fetch nearby stations asynchronously
-  getLocation(function(lat, lon) {
-    if (gen !== stationFetchGen) return;
-    // Favorites (if any) were already sent above; otherwise report the
-    // failure so the watch leaves its loading state
-    if (!lat || !lon) {
-      if (favorites.length === 0) sendStationsError('Location unavailable');
+  getLocation(function(lat, lon, locationErr, locationPermission) {
+    if (!isCurrent()) return;
+    if (locationErr) {
+      fail(locationErr, locationPermission);
       return;
     }
     var checkNameBody = {
@@ -301,11 +321,11 @@ function fetchStations() {
       filterType: 'NO_FILTER',
       allowTypeSwitch: true,
     };
-    api.request('checkName', checkNameBody, function(resp, err) {
-      if (gen !== stationFetchGen) return;
+    api.request('checkName', checkNameBody, function(resp, err, permission) {
+      if (!isCurrent()) return;
       if (err) {
         console.log('checkName error: ' + err);
-        if (favorites.length === 0) sendStationsError(err);
+        fail(err, permission);
         return;
       }
       var results = resp.results || resp.sdNameList || [];
@@ -355,6 +375,9 @@ function sortByExpectedTime(departures) {
 // back to its trip (see fetchCourse)
 var lastDepartures = null;
 
+// Station of the latest departure request
+var wantedStation = null;
+
 function sendDepartures(departures, station) {
   var dict = {};
   var count = Math.min(departures.length, getMaxDepartures());
@@ -389,6 +412,7 @@ function sendError(msg, station) {
 
 function fetchDepartures(station) {
   console.log('fetchDepartures for: ' + station);
+  wantedStation = station;
 
   var mode = api.getMode();
   if (mode === 'demo') {
@@ -406,6 +430,9 @@ function fetchDepartures(station) {
     maxTimeOffset: 999,
     useRealtime: true,
   }, function(resp, err) {
+    // The watch drops a late reply for a station the user has left, but it
+    // must not replace lastDepartures either
+    if (station !== wantedStation) return;
     if (err) {
       console.log('departureList error: ' + err);
       sendError(err, station);
@@ -484,17 +511,30 @@ function sendCourseError(msg, reqId) {
 // The watch keeps LINE_NAME_LEN - 1 bytes of each line name (see data.h)
 var LINE_MAX_BYTES = 7;
 
+// The departure whose route the watch is showing. A departure list that was
+// still loading when its row was tapped can replace lastDepartures, and the
+// route's refreshes must keep following the same trip. Forgotten when the
+// watch goes back to the departure list, which always requests it again.
+var openRoute = null;
+
 // Route of the departure at index in the list last sent for station. The
 // watch also sends the row's line name, so a list that changed since the
 // tap isn't answered with some other trip's route.
 function fetchCourse(station, index, line, reqId) {
-  var dep = lastDepartures && lastDepartures.station === station &&
-    lastDepartures.deps[index];
+  var dep;
+  if (openRoute && openRoute.station === station && openRoute.index === index &&
+      openRoute.line === line) {
+    dep = openRoute.dep;
+  } else {
+    dep = lastDepartures && lastDepartures.station === station &&
+      lastDepartures.deps[index];
+  }
   if (!dep || truncateUtf8(dep.line, LINE_MAX_BYTES) !== line) {
     console.log('fetchCourse: no matching departure for ' + station + ' #' + index);
     sendCourseError('List changed, try again', reqId);
     return;
   }
+  openRoute = { station: station, index: index, line: line, dep: dep };
 
   if (api.getMode() === 'demo') {
     sendCourse(course.demoCourse(dep, station, Date.now() / 1000), reqId);
@@ -542,7 +582,7 @@ Pebble.addEventListener('ready', function() {
     fetchStations();
   } catch (e) {
     console.log('fetchStations error: ' + e.message);
-    sendStationList(DEMO_NEARBY, []);
+    sendStationsError('App error');
   }
 });
 
@@ -568,6 +608,7 @@ Pebble.addEventListener('appmessage', function(e) {
   // state that could go stale (e.g. if the JS runtime restarts)
   if (typeof reqDeps === 'string' && reqDeps) {
     console.log('-> REQUEST_DEPARTURES: ' + reqDeps);
+    openRoute = null;
     fetchDepartures(reqDeps);
   }
   var reqCourse = payloadValue(e.payload, 'REQUEST_COURSE');
@@ -624,7 +665,7 @@ Pebble.addEventListener('showConfiguration', function() {
   if (TOUCH_PLATFORMS.indexOf(getPlatform()) === -1) {
     removeConfigItems(configCopy, ['CONFIG_ARRIVAL_VIBE']);
   }
-  var dynamicClay = new Clay(configCopy, null, { autoHandleEvents: false });
+  var dynamicClay = new Clay(configCopy, openLinksInBrowser, { autoHandleEvents: false });
   Pebble.openURL(dynamicClay.generateUrl());
 });
 

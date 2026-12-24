@@ -28,7 +28,7 @@ A Pebble smartwatch app that displays real-time HVV (Hamburger Verkehrsverbund) 
 
 And yeah, it is developed with Claude Code.
 
-**Privacy policy:** Out of the box the app sends a small amount of data (watch serial, IP, plus the station name or GPS coordinates of the request you make) to a shared proxy that forwards to HVV. Nothing is sold, and there is no third-party analytics (outside of what Cloudflare Workers provides). See [PRIVACY.md](./PRIVACY.md) for the full breakdown of what's collected, what's logged, and your GDPR rights. This is in place as requesting an API key is a lengthy process, and I'm only allowed to share timetable information and not the API key itself.
+**Privacy policy:** Out of the box the app sends a small amount of data (watch token, IP, plus the station name or GPS coordinates of the request you make) to a shared proxy that forwards to HVV. Nothing is sold, and there is no third-party analytics (outside of what Cloudflare Workers provides). See [PRIVACY.md](./PRIVACY.md) for the full breakdown of what's collected, what's logged, and your GDPR rights. This is in place as requesting an API key is a lengthy process, and I'm only allowed to share timetable information and not the API key itself.
 
 ## Features
 
@@ -42,6 +42,16 @@ And yeah, it is developed with Claude Code.
   - Ferry: trapezoid
 - **Live routes** — on touchscreen watches, tap a departure to see every stop of its trip with times, delays and where the vehicle is now
 - **Rectangular and round Pebbles** — supports aplite, basalt, diorite, emery, and gabbro (color and B&W, with touch navigation on touchscreen watches)
+
+## Permissions
+
+The Pebble app asks you to allow these. You can change them later on the app's page there.
+
+| Permission | Why | Needed? |
+|---|---|---|
+| Internet: `pebble-hvv-api.ave.zone` | Stops, departures and routes | Yes, unless you use your own GTI login |
+| Location | Finding the stops closest to you | No, favorites work without it |
+| Internet: `gti.geofox.de` | Asking HVV directly | Only with your own GTI login |
 
 ## Setup
 
@@ -57,7 +67,7 @@ Without credentials, the app shows demo data so you can preview the UI.
 
 ### 2. Build and install
 
-Requires the [Pebble SDK](https://developer.rebble.io/developer.pebble.com/sdk/index.html).
+Requires the [Pebble SDK](https://developer.repebble.com/sdk/) 4.44 or later.
 
 ```bash
 pebble build

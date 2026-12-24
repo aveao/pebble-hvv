@@ -11,28 +11,32 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y nodejs npm libsdl1.2debian libfdt1
 
+      # setup-uv has no moving major tag, so this is an exact version
       - name: Install uv
-        uses: astral-sh/setup-uv@v4
+        uses: astral-sh/setup-uv@v10.4.2
 
       # Pinned so a new tool/SDK release can't silently change release builds.
       # Bump these together with the versions used for local testing.
       - name: Install Pebble SDK
         run: |
-          uv tool install pebble-tool==5.0.40 --python 3.13
-          pebble sdk install 4.33.1
+          uv tool install pebble-tool==5.5.1 --python 3.13
+          pebble sdk install 4.44
 
       - name: Build
         env:
           PROXY_API_BASE: ${{ secrets.PROXY_API_BASE }}
           PROXY_SECRET: ${{ secrets.PROXY_SECRET }}
-        run: pebble build
+        # Without these the build succeeds, but ships an app that only shows demo data
+        run: |
+          : "${PROXY_API_BASE:?secret is not set}" "${PROXY_SECRET:?secret is not set}"
+          pebble build
 
       - name: Upload PBW to release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: build/pebble-hvv.pbw

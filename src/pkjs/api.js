@@ -1,5 +1,6 @@
 var hmac = require('./hmac');
 var buildConfig = require('./build_config');
+var permissions = require('./permissions');
 
 // Pebble.getWatchToken() returns MD5(serial + appUuid + salt) as lowercase
 // hex (see coredevices/mobileapp JsTokenUtil.kt). 32 hex chars.
@@ -11,20 +12,16 @@ var DEMO_MODE = 'DEMO_MODE';
 var REQUEST_TIMEOUT_MS = 15000;
 
 var cachedToken = null;
-var cachedTokenResolved = false;
 
 function getWatchToken() {
-  if (cachedTokenResolved) return cachedToken;
-  cachedTokenResolved = true;
+  if (cachedToken) return cachedToken;
+  // Only a valid token is cached: remembering a failure would leave the app
+  // showing demo data until it's restarted
   try {
     var t = Pebble.getWatchToken && Pebble.getWatchToken();
-    if (typeof t === 'string' && TOKEN_RE.test(t)) {
-      cachedToken = t;
-    } else {
-      cachedToken = null;
-    }
+    if (typeof t === 'string' && TOKEN_RE.test(t)) cachedToken = t;
   } catch (e) {
-    cachedToken = null;
+    console.log('getWatchToken error: ' + e.message);
   }
   return cachedToken;
 }
@@ -48,7 +45,9 @@ function getMode() {
 // ---- adapters ----
 
 // POSTs bodyStr and maps the response to callback(json, null) or
-// callback(null, errorMessage). Shared by the GTI and proxy adapters.
+// callback(null, errorMessage, permission), where permission is set if the
+// request failed because the user hasn't allowed it. Shared by the GTI and
+// proxy adapters.
 function postJson(label, url, headers, bodyStr, cb) {
   // onerror and ontimeout can both fire for one request
   var done = false;
@@ -57,13 +56,18 @@ function postJson(label, url, headers, bodyStr, cb) {
     done = true;
     cb(json, err);
   }
+  // No HTTP response: the network, or the phone app blocking the request
+  function fail(err) {
+    if (done) return;
+    done = true;
+    var permission = 'Internet/' + url.split('/')[2].split(':')[0];
+    permissions.isBlocked(permission, function(blocked) {
+      if (blocked) cb(null, 'Allow internet in Pebble app', permission);
+      else cb(null, err);
+    });
+  }
 
   var req = new XMLHttpRequest();
-  req.open('POST', url, true);
-  req.timeout = REQUEST_TIMEOUT_MS;
-  for (var name in headers) {
-    req.setRequestHeader(name, headers[name]);
-  }
 
   req.onload = function() {
     console.log(label + ' response status=' + req.status);
@@ -75,6 +79,8 @@ function postJson(label, url, headers, bodyStr, cb) {
       catch (e) { return callback(null, 'Parse error: ' + e.message); }
       if (!json || typeof json !== 'object') return callback(null, 'Parse error');
       callback(json, null);
+    } else if (!req.status) {
+      fail('Connection error');
     } else if (req.status === 429) {
       callback(null, 'Rate limited');
     } else if (req.status === 502) {
@@ -85,9 +91,19 @@ function postJson(label, url, headers, bodyStr, cb) {
       callback(null, 'API error ' + req.status);
     }
   };
-  req.onerror = function() { callback(null, 'Connection error'); };
-  req.ontimeout = function() { callback(null, 'Timeout'); };
-  req.send(bodyStr);
+  req.onerror = function() { fail('Connection error'); };
+  req.ontimeout = function() { fail('Timeout'); };
+  try {
+    req.open('POST', url, true);
+    req.timeout = REQUEST_TIMEOUT_MS;
+    for (var name in headers) {
+      req.setRequestHeader(name, headers[name]);
+    }
+    req.send(bodyStr);
+  } catch (e) {
+    console.log(label + ' request error: ' + e.message);
+    fail('Connection error');
+  }
 }
 
 function requestGti(endpoint, body, callback) {

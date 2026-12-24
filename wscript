@@ -9,11 +9,34 @@ top = '.'
 out = 'build'
 
 
+def _check_proxy_permission(ctx, proxy_base):
+    """Fail the build if the phone would block requests to PROXY_API_BASE.
+
+    The app may only reach the Internet domains (and their subdomains) that
+    usesPermissions in package.json declares.
+    """
+    import json as _json
+    from urllib.parse import urlsplit
+
+    host = urlsplit(proxy_base).hostname
+    # Empty: demo mode. Local: a proxy under development, used from the emulator
+    if not proxy_base or host in ('localhost', '127.0.0.1'):
+        return
+    with open(os.path.join(ctx.path.abspath(), 'package.json'), encoding='utf-8') as f:
+        permissions = _json.load(f)['pebble'].get('usesPermissions', [])
+    domains = [d for p in permissions if p['name'] == 'Internet'
+               for d in p['parameters']['domains']]
+    if not host or not any(host == d or host.endswith('.' + d) for d in domains):
+        ctx.fatal('PROXY_API_BASE host is not an Internet domain in usesPermissions '
+                  '(package.json), so the phone would block it. Declared: ' + ', '.join(domains))
+
+
 def _generate_build_config(ctx):
     """Write src/pkjs/build_config.js from PROXY_API_BASE / PROXY_SECRET env vars."""
     import json as _json
     proxy_base = os.environ.get('PROXY_API_BASE', '')
     proxy_secret = os.environ.get('PROXY_SECRET', '')
+    _check_proxy_permission(ctx, proxy_base)
 
     contents = (
         '// Generated at build time from env vars. Do not edit.\n'
